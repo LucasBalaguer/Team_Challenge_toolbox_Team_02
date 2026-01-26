@@ -2,8 +2,184 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 from scipy.stats import f_oneway
+# 1 - Función: describe_df
 
-# Funcion: plot_features_cat_regression
+"""
+Esta función debe recibir como argumento un dataframe y debe devolver una dataframe (describe_df) como el de la imagen (NO el de la imagen). 
+Es decir, un dataframe que tenga una columna por cada variable del dataframe original, y como filas los tipos de dichas variables, 
+el tanto por ciento de valores nulos o missings, los valores únicos y el porcentaje de cardinalidad.  
+
+"""
+
+def describe_df(df):
+    DATA_TYPE=df.dtypes
+    MISSINGS=(df.isna().sum()/len(df)*100).sort_values(ascending=False)
+    UNIQUE_VALUES=df.nunique()
+    CARDIN=UNIQUE_VALUES/len(df)*100
+    describe_df=pd.DataFrame([DATA_TYPE, MISSINGS, UNIQUE_VALUES, CARDIN])
+    parametros=["DATA_TYPE", "MISSINGS (%)", "UNIQUE_VALUES", "CARDIN (%)"]
+    describe_df.insert(0, "COL_N",parametros)
+    return describe_df
+
+
+# 2 - Función: tipifica_variables
+
+"""
+Esta función debe recibir como argumento un dataframe, un entero (`umbral_categoria`) y un float (`umbral_continua`).
+La función debe devolver un dataframe con dos columnas "nombre_variable", "tipo_sugerido" que tendrá tantas filas como columnas el dataframe. 
+En cada fila irá el nombre de una de las columnas y una sugerencia del tipo de variable. 
+Esta sugerencia se hará siguiendo las siguientes pautas:
++ Si la cardinalidad es 2, asignara "Binaria"
++ Si la cardinalidad es menor que `umbral_categoria` asignara "Categórica"
++ Si la cardinalidad es mayor o igual que `umbral_categoria`, entonces entra en juego el tercer argumento:
+    * Si además el porcentaje de cardinalidad es superior o igual a `umbral_continua`, asigna "Numerica Continua"
+    * En caso contrario, asigna "Numerica Discreta"
+
+"""
+
+def tipifica_variables(df,umbral_categoria=6, umbral_continua=10):
+    Tipo=df.dtypes
+    Card=df.nunique()
+    Card_rel=Card/len(df)*100
+    df_tipificacion=pd.DataFrame([df.columns, Tipo, Card, Card_rel]).T.rename(columns = {0: "nombre_variable", 1: "Tipo", 2: "Card", 3: "Card_rel"})
+    df_tipificacion["tipo_sugerido"]="sin categoría" 
+    df_tipificacion.loc[df_tipificacion.Card == 2, "tipo_sugerido"] = "Binaria"
+    es_numerica = ((df_tipificacion.Tipo == "float64") | (df_tipificacion.Tipo == "int64")) 
+    #df_tipificacion.loc[df_tipificacion.Tipo == "datetime64[ns]", "Clasificada_como"] = "Fecha"
+    df_tipificacion.loc[(df_tipificacion.Card > 2) & (df_tipificacion.Card < umbral_categoria), "tipo_sugerido"] = "Categórica"
+    df_tipificacion.loc[(df_tipificacion.Card > umbral_categoria) & es_numerica & (df_tipificacion.Card_rel < umbral_continua), "tipo_sugerido"] = "Numérica discreta"
+    df_tipificacion.loc[(df_tipificacion.Card > umbral_categoria) & es_numerica &  (df_tipificacion.Card_rel > umbral_continua), "tipo_sugerido"] = "Numérica continua"
+
+    return df_tipificacion[["nombre_variable", "tipo_sugerido"]]
+
+
+# 3 - Función: get_features_num_regression
+
+"""
+Esta función recibe como argumentos un dataframe, el nombre de una de las columnas del mismo (argumento 'target_col'), que debería ser el target de un hipotético modelo de regresión, 
+es decir debe ser una variable numérica continua o discreta pero con alta cardinalidad, además de un argumento 'umbral_corr', 
+de tipo float que debe estar entre 0 y 1 y una variable float "pvalue" cuyo valor debe ser por defecto "None".
+La función debe devolver una lista con las columnas numéricas del dataframe cuya correlación con la columna designada por "target_col" sea superior en valor absoluto al valor dado por "umbral_corr". 
+Además si la variable "pvalue" es distinta de None, sólo devolvera las columnas numéricas cuya correlación supere el valor indicado y además supere el test de hipótesis con significación mayor o igual a 1-pvalue.
+La función debe hacer todas las comprobaciones necesarias para no dar error como consecuecia de los valores de entrada. 
+Es decir hará un check de los valores asignados a los argumentos de entrada y si estos no son adecuados debe retornar None y printar por pantalla la razón de este comportamiento. 
+Ojo entre las comprobaciones debe estar que "target_col" hace referencia a una variable numérica continua del dataframe.
+"""
+
+def get_features_num_regression(df, target_col, umbral_corr, pvalue=None):
+    df_tip=tipifica_variables(df)
+    if target_col in df.columns:
+        cond_target1=df_tip.nombre_variable == target_col
+        cond_target2=(df_tip.tipo_sugerido == "Numérica continua")
+        cond_num= (df_tip.tipo_sugerido == "Numérica continua") | (df_tip.tipo_sugerido == "Numérica discreta")
+        target_numerico = df_tip.loc[cond_target1 & cond_target2]
+        
+        if not target_numerico.empty:
+            col_num=df_tip.loc[cond_num, "nombre_variable"].tolist()
+            matriz_correlacion=df[col_num].corr()
+            correlacion_con_target = matriz_correlacion[target_col].abs()
+            print(f"La variable {target_col} se puede considerar variable target, ya que es numérica continua.")
+            condicion_umbral=(correlacion_con_target > umbral_corr) & (correlacion_con_target < 1.0)
+            num_selec1=correlacion_con_target[condicion_umbral].index.tolist()
+            num_selec2 = []
+            for col in num_selec1:
+            # Eliminamos filas con nulos en estas dos columnas para evitar errores en el test
+                df_temp = df[[col, target_col]].dropna()
+            # Calculamos la correlación y el p-value:
+                r_val, p_val = pearsonr(df_temp[col], df_temp[target_col])
+            # Si el usuario no definió pvalue, o si el p_val es menor al umbral solicitado
+                if pvalue is None or p_val < pvalue:
+                    num_selec2.append(col)
+                    print(f"Variable '{col}' seleccionada: p-value = {p_val:.4f} (relación estadísticamente significativa).")
+                else:
+                    print(f"Variable '{col}' descartada: p-value = {p_val:.4f} (relación no significativa).")
+            return num_selec2
+        else:
+            print(f"La variable {target_col} existe, pero no es numérica continua.")
+    else:
+        print("La variable no está en el dataset.")
+
+
+# 4 - Función: plot_features_num_regression
+
+
+
+# 5 - Función: get_features_cat_regression 
+   
+def get_features_cat_regression(df, target_col, pvalue=0.05):
+    """
+    Devuelve una lista de columnas categóricas que tienen una relación estadísticamente significativa
+    con una variable objetivo numérica, utilizando el test ANOVA (Analysis of Variance).
+
+    Argumentos:
+    df (pandas.DataFrame): DataFrame que contiene los datos.
+    target_col (str): Nombre de la columna numérica que es el target del modelo.
+    pvalue (float): Valor de significación estadística (alpha). Por defecto 0.05.
+                    Si el p-valor del test es MENOR que este umbral, la variable se selecciona.
+
+    Retorna:
+    list: Los nombres de las columnas categóricas relevantes.
+          Retorna None si los argumentos de entrada no son válidos.
+    """
+
+    # 1. Comprobaciones de seguridad (Input checks)
+    if not isinstance(df, pd.DataFrame):
+        print("Error: El argumento 'df' debe ser un pandas DataFrame.")
+        return None
+
+    if target_col not in df.columns:
+        print(f"Error: La columna '{target_col}' no existe en el DataFrame.")
+        return None
+
+    # Comprobamos si el target es numérico
+    if not pd.api.types.is_numeric_dtype(df[target_col]):
+        print(f"Error: La columna objetivo '{target_col}' debe ser numérica.")
+        return None
+
+    if not isinstance(pvalue, float) or not (0 < pvalue < 1):
+        print("Error: 'pvalue' debe ser un float entre 0 y 1.")
+        return None
+
+    # 2. Selección de variables categóricas candidatas
+    # Incluimos 'object' (strings) y 'category' (pandas categories)
+    cat_cols = df.select_dtypes(include=["object", "category"]).columns.tolist()
+
+    if not cat_cols:
+        print("Aviso: No se encontraron columnas categóricas en el DataFrame.")
+        return [] # Devolvemos lista vacía en lugar de None para no romper bucles externos
+
+    columnas_seleccionadas = []
+
+    # 3. Bucle de Análisis (ANOVA)
+    for col in cat_cols:
+        # Limpiamos nulos solo para este par de variables (features + target)
+        temp_df = df[[col, target_col]].dropna()
+
+        # Si tras limpiar nulos no hay datos o solo hay una categoría, saltamos
+        if temp_df.empty or temp_df[col].nunique() < 2:
+            continue
+
+        # Preparamos los grupos para el ANOVA
+        # Ejemplo: grupos = [precios_primera_clase, precios_segunda_clase, ...]
+        grupos = []
+        for categoria in temp_df[col].unique():
+            grupo_valores = temp_df[temp_df[col] == categoria][target_col].values
+            grupos.append(grupo_valores)
+
+        # Ejecutamos el test ANOVA (f_oneway)
+        # f_oneway devuelve (estadístico, p_valor)
+        stat, p_valor_calculado = f_oneway(*grupos)
+
+        # 4. Decisión
+        # Si el p-valor es PEQUEÑO (< 0.05), rechazamos la hipótesis nula.
+        # Significa que SÍ hay diferencias significativas entre las medias de los grupos.
+        if p_valor_calculado < pvalue:
+            columnas_seleccionadas.append(col)
+
+    return columnas_seleccionadas
+
+
+# 6 - Funcion: plot_features_cat_regression
 
 def plot_features_cat_regression(
     df,
