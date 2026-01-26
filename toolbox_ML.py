@@ -2,6 +2,9 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 from scipy.stats import f_oneway
+from scipy.stats import pearsonr
+
+
 # 1 - Función: describe_df
 
 """
@@ -214,19 +217,19 @@ def plot_features_cat_regression(
     # CHECKS
     
     if target_col == "":
-        print("❌ Debes indicar una columna target.")
+        print(" Debes indicar una columna target.")
         return []
 
     if target_col not in df.columns:
-        print(f"❌ La columna target '{target_col}' no existe en el DataFrame.")
+        print(f" La columna target '{target_col}' no existe en el DataFrame.")
         return []
 
     if not pd.api.types.is_numeric_dtype(df[target_col]):
-        print(f"❌ La columna target '{target_col}' debe ser numérica.")
+        print(f" La columna target '{target_col}' debe ser numérica.")
         return []
 
     if not (0 < pvalue < 1):
-        print("❌ El valor de pvalue debe estar entre 0 y 1.")
+        print(" El valor de pvalue debe estar entre 0 y 1.")
         return []
 
     
@@ -238,7 +241,7 @@ def plot_features_cat_regression(
         columns = [col for col in columns if col in df.columns]
 
     if len(columns) == 0:
-        print("⚠️ No hay variables categóricas válidas para analizar.")
+        print(" No hay variables categóricas válidas para analizar.")
         return []
 
     significant_cols = []
