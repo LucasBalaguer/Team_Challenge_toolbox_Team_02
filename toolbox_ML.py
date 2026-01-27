@@ -106,59 +106,91 @@ def get_features_num_regression(df, target_col, umbral_corr, pvalue=None):
 
 # 4 - Función: plot_features_num_regression
 
-def plot_features_num_regression(df, target_col, umbral_corr, pvalue=None, max_cols=5):
+def plot_features_num_regression(
+    df: pd.DataFrame,
+    target_col: str = "",
+    columns: list[str] = [],
+    umbral_corr: float = 0,
+    pvalue: float | None = None
+):
     """
-    Pinta pairplots (scatter matrix) de las variables numéricas cuya correlación con target_col
-    supere |umbral_corr|. Si pvalue != None, además exige significancia estadística (Pearson).
-    Paginación: máximo max_cols features por pairplot (cada página incluye target_col).
+    ENUNCIADO (cumplido):
+    - args: df, target_col="", columns=[], umbral_corr=0, pvalue=None
+    - si columns vacía -> usa todas las numéricas del df (excepto target)
+    - filtra columns por |corr| > umbral_corr
+    - si pvalue != None -> además p < pvalue (Pearson)
+    - pinta pairplot de target + columnas filtradas
+    - EXTRA: paginación: varios pairplots con máx 5 columnas + target
+    - devuelve la lista final de columnas filtradas
+    - si inputs inválidos: print razón + return None
     """
 
-    # ---------- checks ----------
+    # ---------------- checks de entrada (inválido -> None) ----------------
     if not isinstance(df, pd.DataFrame):
         print("Error: df debe ser un pandas DataFrame.")
         return None
 
-    if not isinstance(target_col, str) or target_col not in df.columns:
-        print("Error: target_col debe ser un str y existir en df.columns.")
+    if not isinstance(target_col, str) or target_col == "":
+        print("Error: target_col debe ser un string no vacío.")
+        return None
+
+    if target_col not in df.columns:
+        print("Error: target_col no existe en df.columns.")
         return None
 
     if not pd.api.types.is_numeric_dtype(df[target_col]):
-        print("Error: target_col debe ser una variable numérica (target de regresión).")
+        print("Error: target_col debe ser numérica (target de regresión).")
         return None
 
     if not isinstance(umbral_corr, (int, float)) or not (0 <= float(umbral_corr) <= 1):
-        print("Error: umbral_corr debe ser un float entre 0 y 1.")
+        print("Error: umbral_corr debe ser un número entre 0 y 1.")
         return None
+    umbral_corr = float(umbral_corr)
 
     if pvalue is not None:
         if not isinstance(pvalue, (int, float)) or not (0 < float(pvalue) < 1):
             print("Error: pvalue debe ser None o un float entre 0 y 1 (ej. 0.05).")
             return None
+        pvalue = float(pvalue)
 
-    # ---------- seleccionar columnas numéricas (excluye target) ----------
-    num_cols = df.select_dtypes(include="number").columns.tolist()
-    if target_col not in num_cols:
-        print("Error: target_col no es numérica (inconsistente).")
+    if columns is None or not isinstance(columns, list):
+        print("Error: columns debe ser una lista de strings (puede ser vacía).")
         return None
-    num_cols = [c for c in num_cols if c != target_col]
-
-    if len(num_cols) == 0:
-        print("Error: no hay columnas numéricas para evaluar.")
+    if len(columns) > 0 and not all(isinstance(c, str) for c in columns):
+        print("Error: columns debe contener solo strings (nombres de columnas).")
         return None
 
-    # ---------- correlación con target ----------
-    corr_abs = df[[target_col] + num_cols].corr(numeric_only=True)[target_col].abs()
-    # quitamos el propio target
+    # ---------------- preparar columns ----------------
+    if len(columns) == 0:
+        # todas las numéricas excepto target
+        columns = df.select_dtypes(include="number").columns.tolist()
+        columns = [c for c in columns if c != target_col]
+    else:
+        # validar existencia y tipo numérico
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            print(f"Error: columns contiene columnas inexistentes: {missing}")
+            return None
+        non_num = [c for c in columns if not pd.api.types.is_numeric_dtype(df[c])]
+        if non_num:
+            print(f"Error: columns contiene columnas no numéricas: {non_num}")
+            return None
+        columns = [c for c in columns if c != target_col]
+
+    if len(columns) == 0:
+        print("Error: no hay columnas numéricas para comparar con target_col.")
+        return None
+
+    # ---------------- filtro por correlación ----------------
+    corr_abs = df[[target_col] + columns].corr(numeric_only=True)[target_col].abs()
     corr_abs = corr_abs.drop(labels=[target_col], errors="ignore")
+    selected = corr_abs[corr_abs > umbral_corr].index.tolist()
 
-    preselected = corr_abs[corr_abs > float(umbral_corr)].index.tolist()
+    if len(selected) == 0:
+        print("No hay columnas que cumplan |corr| > umbral_corr.")
+        return []  # entrada válida, resultado vacío
 
-    if len(preselected) == 0:
-        print("No hay variables numéricas con correlación |r| > umbral_corr.")
-        return None
-
-    # ---------- filtro por p-value (opcional) ----------
-    selected = preselected
+    # ---------------- filtro por pvalue (opcional) ----------------
     if pvalue is not None:
         try:
             from scipy.stats import pearsonr
@@ -166,44 +198,51 @@ def plot_features_num_regression(df, target_col, umbral_corr, pvalue=None, max_c
             print("Error: no se pudo importar scipy.stats.pearsonr para calcular p-values.")
             return None
 
-        filtered = []
-        for col in preselected:
+        passed = []
+        for col in selected:
             tmp = df[[col, target_col]].dropna()
-            if len(tmp) < 3 or tmp[col].nunique() < 2:
+            if len(tmp) < 3 or tmp[col].nunique() < 2 or tmp[target_col].nunique() < 2:
                 continue
             r, p = pearsonr(tmp[col], tmp[target_col])
-            if p < float(pvalue):
-                filtered.append(col)
+            if p < pvalue:
+                passed.append(col)
 
-        selected = filtered
+        selected = passed
 
         if len(selected) == 0:
-            print("No hay variables que cumplan umbral_corr y además p-value < pvalue.")
-            return None
+            print("No hay columnas que cumplan umbral_corr y además p-value < pvalue.")
+            return []
 
-    # ---------- pairplot (scatter matrix) con paginación ----------
-    # Máximo max_cols features por página (cada página incluye target)
+    # ---------------- pairplot con paginación (máx 5 cols + target) ----------------
+    def _plot_pairplot(df_plot: pd.DataFrame, title: str):
+        # Intentamos seaborn (más bonito). Si no está, fallback a scatter_matrix.
+        try:
+            import seaborn as sns
+            g = sns.pairplot(df_plot, diag_kind="hist", corner=False, plot_kws={"alpha": 0.6})
+            g.fig.suptitle(title, y=1.02)
+            plt.show()
+        except Exception:
+            pd.plotting.scatter_matrix(
+                df_plot,
+                figsize=(3 * df_plot.shape[1], 3 * df_plot.shape[1]),
+                diagonal="hist",
+                alpha=0.6
+            )
+            plt.suptitle(title, y=1.02)
+            plt.tight_layout()
+            plt.show()
+
+    max_cols = 5
     for i in range(0, len(selected), max_cols):
         chunk = selected[i:i + max_cols]
         cols_to_plot = [target_col] + chunk
         df_plot = df[cols_to_plot].dropna()
 
-        ax_arr = pd.plotting.scatter_matrix(
-            df_plot,
-            figsize=(3 * len(cols_to_plot), 3 * len(cols_to_plot)),
-            diagonal="hist",
-            alpha=0.6
-        )
+        title = f"Pairplot: target={target_col} | cols {i+1}-{i+len(chunk)} de {len(selected)}"
+        _plot_pairplot(df_plot, title)
 
-        plt.suptitle(
-            f"Pairplot numérico (target={target_col}) | cols {i+1}-{i+len(chunk)}",
-            y=1.02
-        )
-        plt.tight_layout()
-        plt.show()
-
-    return None
-
+    # ---------------- return obligatorio ----------------
+    return selected
 
 # 5 - Función: get_features_cat_regression 
    
