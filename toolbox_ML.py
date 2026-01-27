@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 from scipy.stats import f_oneway
 from scipy.stats import pearsonr
+import math
 
 
 # 1 - Función: describe_df
@@ -105,6 +106,103 @@ def get_features_num_regression(df, target_col, umbral_corr, pvalue=None):
 
 # 4 - Función: plot_features_num_regression
 
+def plot_features_num_regression(df, target_col, umbral_corr, pvalue=None, max_cols=5):
+    """
+    Pinta pairplots (scatter matrix) de las variables numéricas cuya correlación con target_col
+    supere |umbral_corr|. Si pvalue != None, además exige significancia estadística (Pearson).
+    Paginación: máximo max_cols features por pairplot (cada página incluye target_col).
+    """
+
+    # ---------- checks ----------
+    if not isinstance(df, pd.DataFrame):
+        print("Error: df debe ser un pandas DataFrame.")
+        return None
+
+    if not isinstance(target_col, str) or target_col not in df.columns:
+        print("Error: target_col debe ser un str y existir en df.columns.")
+        return None
+
+    if not pd.api.types.is_numeric_dtype(df[target_col]):
+        print("Error: target_col debe ser una variable numérica (target de regresión).")
+        return None
+
+    if not isinstance(umbral_corr, (int, float)) or not (0 <= float(umbral_corr) <= 1):
+        print("Error: umbral_corr debe ser un float entre 0 y 1.")
+        return None
+
+    if pvalue is not None:
+        if not isinstance(pvalue, (int, float)) or not (0 < float(pvalue) < 1):
+            print("Error: pvalue debe ser None o un float entre 0 y 1 (ej. 0.05).")
+            return None
+
+    # ---------- seleccionar columnas numéricas (excluye target) ----------
+    num_cols = df.select_dtypes(include="number").columns.tolist()
+    if target_col not in num_cols:
+        print("Error: target_col no es numérica (inconsistente).")
+        return None
+    num_cols = [c for c in num_cols if c != target_col]
+
+    if len(num_cols) == 0:
+        print("Error: no hay columnas numéricas para evaluar.")
+        return None
+
+    # ---------- correlación con target ----------
+    corr_abs = df[[target_col] + num_cols].corr(numeric_only=True)[target_col].abs()
+    # quitamos el propio target
+    corr_abs = corr_abs.drop(labels=[target_col], errors="ignore")
+
+    preselected = corr_abs[corr_abs > float(umbral_corr)].index.tolist()
+
+    if len(preselected) == 0:
+        print("No hay variables numéricas con correlación |r| > umbral_corr.")
+        return None
+
+    # ---------- filtro por p-value (opcional) ----------
+    selected = preselected
+    if pvalue is not None:
+        try:
+            from scipy.stats import pearsonr
+        except Exception:
+            print("Error: no se pudo importar scipy.stats.pearsonr para calcular p-values.")
+            return None
+
+        filtered = []
+        for col in preselected:
+            tmp = df[[col, target_col]].dropna()
+            if len(tmp) < 3 or tmp[col].nunique() < 2:
+                continue
+            r, p = pearsonr(tmp[col], tmp[target_col])
+            if p < float(pvalue):
+                filtered.append(col)
+
+        selected = filtered
+
+        if len(selected) == 0:
+            print("No hay variables que cumplan umbral_corr y además p-value < pvalue.")
+            return None
+
+    # ---------- pairplot (scatter matrix) con paginación ----------
+    # Máximo max_cols features por página (cada página incluye target)
+    for i in range(0, len(selected), max_cols):
+        chunk = selected[i:i + max_cols]
+        cols_to_plot = [target_col] + chunk
+        df_plot = df[cols_to_plot].dropna()
+
+        ax_arr = pd.plotting.scatter_matrix(
+            df_plot,
+            figsize=(3 * len(cols_to_plot), 3 * len(cols_to_plot)),
+            diagonal="hist",
+            alpha=0.6
+        )
+
+        plt.suptitle(
+            f"Pairplot numérico (target={target_col}) | cols {i+1}-{i+len(chunk)}",
+            y=1.02
+        )
+        plt.tight_layout()
+        plt.show()
+
+    return None
 
 
 # 5 - Función: get_features_cat_regression 
@@ -184,7 +282,7 @@ def get_features_cat_regression(df, target_col, pvalue=0.05):
 
 # 6 - Funcion: plot_features_cat_regression
 
-def plot_features_cat_regression(
+def plot_features_cat_regression2(
     df,
     target_col="",
     columns=[],
@@ -213,9 +311,7 @@ def plot_features_cat_regression(
                indicado.
     """
 
-  
-    # CHECKS
-    
+    # ================== CHECKS ================== Verifica que la columna target exista, sea numérica y que el p-value sea válido.
     if target_col == "":
         print(" Debes indicar una columna target.")
         return []
@@ -232,10 +328,8 @@ def plot_features_cat_regression(
         print(" El valor de pvalue debe estar entre 0 y 1.")
         return []
 
-    
-    # SELECCIÓN DE COLUMNAS
-   
-    if len(columns) == 0:
+    # ================== SELECCIÓN DE COLUMNAS ================== Determina qué variables categóricas se van a analizar, usando todas si no se pasan como argumento.
+    if columns is None or len(columns) == 0:
         columns = df.select_dtypes(include=["object", "category"]).columns.tolist()
     else:
         columns = [col for col in columns if col in df.columns]
@@ -246,9 +340,7 @@ def plot_features_cat_regression(
 
     significant_cols = []
 
-    
-    # TEST ESTADÍSTICO
-    
+    # ================== TEST ESTADÍSTICO ================== Aplica ANOVA a cada variable categórica para comprobar si hay relación significativa con la variable objetivo.
     for col in columns:
         grupos = [
             df.loc[df[col] == categoria, target_col].dropna()
@@ -258,41 +350,68 @@ def plot_features_cat_regression(
         if len(grupos) < 2:
             continue
 
+        if any(g.nunique() <= 1 for g in grupos):
+            continue
+
         stat, p = f_oneway(*grupos)
 
         if p < pvalue:
-            significant_cols.append(col)
+            significant_cols.append((col, p))
 
+            # === GRÁFICO INDIVIDUAL === Por defecto genera un gráfico de barras separado para cada variable categórica significativa.
             if with_individual_plot:
-                plt.figure(figsize=(8, 4))
-                sns.histplot(
+                sns.barplot(
                     data=df,
-                    x=target_col,
+                    x=col,
+                    y=target_col,
                     hue=col,
-                    kde=True,
-                    bins=30,
-                    element="step"
+                    estimator="mean",
+                    errorbar=None,
+                    palette="tab10",
+                    legend=False,
                 )
-                plt.title(f"{col} vs {target_col} (p-value={p:.4f})")
+                plt.ylim(0, 1)
+                plt.ylabel("Survival rate")
+                plt.title(f"{col} vs {target_col}")
                 plt.tight_layout()
                 plt.show()
 
-    
-    # PLOT CONJUNTO
-    
+    # ================== GRÁFICOS EN GRID (2 POR FILA) ================== Si no se generan gráficos individuales, organiza todas las variables significativas en un grid de 2 columnas y muestra sus medias.
     if not with_individual_plot and significant_cols:
-        for col in significant_cols:
-            plt.figure(figsize=(8, 4))
-            sns.histplot(
-                data=df,
-                x=target_col,
-                hue=col,
-                kde=True,
-                bins=30,
-                element="step"
-            )
-            plt.title(f"{col} vs {target_col}")
-            plt.tight_layout()
-            plt.show()
+        n_cols = 2
+        n_rows = math.ceil(len(significant_cols) / n_cols)
 
-    return significant_cols
+        fig, axes = plt.subplots(
+            n_rows,
+            n_cols,
+            figsize=(16, 4 * n_rows),
+            squeeze=False
+        )
+
+        # Convertir axes a lista 2D para recorrerlos fácilmente
+        axes = [[ax for ax in row] for row in axes]
+
+        for ax, (col, p) in zip([ax for row in axes for ax in row], significant_cols):
+            sns.barplot(
+                data=df,
+                x=col,
+                y=target_col,
+                hue=col,
+                estimator="mean",
+                errorbar=None,
+                palette="tab10",
+                legend=False,
+                ax=ax
+            )
+            ax.set_ylim(0, 1)
+            ax.set_ylabel("Survival rate")
+            ax.set_title(f"{col}")
+
+        # Eliminar ejes sobrantes si hay número impar
+        for ax in [ax for row in axes for ax in row][len(significant_cols):]:
+            ax.remove()
+
+        plt.tight_layout()
+        plt.show()
+
+    return [col for col, _ in significant_cols]
